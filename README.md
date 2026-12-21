@@ -32,6 +32,7 @@ Shadoh's library of programs. Small command-line tools. Each tool is one Python 
 | `alloc-stack-summary.py` | Shows the methods that allocate the most memory. |
 | `nunit-failures.py` | Shows the failed tests in an NUnit 3 XML file. |
 | `nunit-select.py` | Makes a test filter from an NUnit 3 XML file. |
+| `window-input.py` | Sends timed key presses, clicks and drags to the window of a program. Windows only. |
 
 ### Archives
 
@@ -63,7 +64,7 @@ Shadoh's library of programs. Small command-line tools. Each tool is one Python 
 
 | Tool | Function |
 |---|---|
-| `pe-inspect.py` | Shows data from Windows EXE and DLL files. |
+| `pe-inspect.py` | Shows data from Windows EXE and DLL files. Its disassembly shows the values and text at the addresses that the code uses. |
 | `line-endings.py` | Shows or changes the line endings of files. |
 | `diff-pick-hunks.py` | Keeps only the selected hunks of a diff. |
 | `conflict-keep-both.py` | Keeps both sides of merge conflicts. |
