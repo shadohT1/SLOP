@@ -50,7 +50,7 @@ Shadoh's library of programs. Small command-line tools. Each tool is one Python 
 | Tool | Function |
 |---|---|
 | `q3-bsp-inspect.py` | Shows and checks data in a Quake 3 map (BSP) file. |
-| `darkstar-vol.py` | Lists and extracts Starsiege and Tribes 1 VOL files. |
+| `darkstar-vol.py` | Lists and extracts Starsiege and Tribes 1 VOL files. Lists all the files in a folder, and the files in its VOL and ZIP files. |
 | `tribes-mis-inspect.py` | Shows data from Tribes 1 mission files. |
 | `tribes-script-diff.py` | Compares Tribes 1 mod scripts with the stock scripts. |
 | `tribes-server-info.py` | Gets the status of a Tribes 1 server. |

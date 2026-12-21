@@ -1,5 +1,6 @@
 """The archive, Tribes, Unity, NUnit, image and PE tools on synthetic input. Image tools are skipped without Pillow,
 pe-metadata without pefile. usage: python tests/test_more_tools.py"""
+import os
 import socket
 import struct
 import subprocess
@@ -188,6 +189,24 @@ class MoreTools(unittest.TestCase):
         self.assertIn('b.dat 3 type 1', run('darkstar-vol.py', self.dir / 'test.vol'))
         self.assertIn('1 extracted, 1 compressed', run('darkstar-vol.py', self.dir / 'test.vol', '--extract', self.dir / 'out'))
         self.assertEqual((self.dir / 'out' / 'a.txt').read_bytes(), b'hello')
+        # Starsiege's " VOL": the footer starts with an empty name block and index
+        starsiege = (b' VOL' + struct.pack('<I', foot) + body + b'vols' + bytes(4) + b'voli' + bytes(4) + vol[foot:])
+        (self.dir / 'game' / 'sub').mkdir(parents=True)
+        (self.dir / 'game' / 'sub' / 'terrain.ted.vol').write_bytes(starsiege)
+        self.assertIn('b.dat 3 type 1', run('darkstar-vol.py', self.dir / 'game' / 'sub' / 'terrain.ted.vol'))
+        with zipfile.ZipFile(self.dir / 'game' / 'mod.zip', 'w') as z:  # a volume inside a ZIP, and one inside that
+            inner = (b'PVOL' + struct.pack('<I', 8 + len(blocks[0])) + blocks[0] + b'vols' + struct.pack('<I', 6) +
+                     b'a.txt\0' + b'voli' + struct.pack('<I', 17) + struct.pack('<IIIIB', 0, 0, 8, 5, 0))
+            outer_names = b'inner.vol\0'
+            outer_body = b'VBLK' + struct.pack('<I', len(inner)) + inner
+            z.writestr('base.vol', b'PVOL' + struct.pack('<I', 8 + len(outer_body)) + outer_body + b'vols' +
+                       struct.pack('<I', len(outer_names)) + outer_names + b'voli' + struct.pack('<I', 17) +
+                       struct.pack('<IIIIB', 0, 0, 8, len(inner), 0))
+        rows = run('darkstar-vol.py', self.dir / 'game').splitlines()
+        self.assertEqual(rows[0], 'container\tentry\tsize\tcompression')
+        self.assertIn('mod.zip!base.vol!inner.vol\ta.txt\t5\t0', rows)
+        self.assertIn(f'sub{os.sep}terrain.ted.vol\tb.dat\t3\t1', rows)
+        self.assertIn(f'\tsub{os.sep}terrain.ted.vol\t{len(starsiege)}\t', rows)
 
     def test_zip_grep(self):
         archive = self.zip('scripts.vl2', {'scripts/armor.cs': 'datablock PlayerData(Light)\n{\n   jetForce = 236;\n};\n',
