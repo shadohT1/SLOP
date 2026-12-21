@@ -1,5 +1,6 @@
 """The archive, Tribes, Unity, NUnit, image and PE tools on synthetic input. Image tools are skipped without Pillow,
 pe-metadata without pefile. usage: python tests/test_more_tools.py"""
+import os
 import socket
 import struct
 import subprocess
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def run(tool, *args, code=0):
     out = subprocess.run([sys.executable, str(ROOT / tool), *map(str, args)], capture_output=True, text=True)
-    if out.returncode != code:
+    if code is not None and out.returncode != code:
         raise AssertionError(f'{tool} exit {out.returncode}\n{out.stdout}\n{out.stderr}')
     return out.stdout + out.stderr
 
@@ -158,6 +159,23 @@ class MoreTools(unittest.TestCase):
         run('pe-inspect.py', 'info', ROOT / 'README.md', code=1)
         if need('capstone'):
             self.assertIn(entry[2:], run('pe-inspect.py', 'disasm', exe, entry, 2))
+            self.assertIn('ret', run('pe-inspect.py', 'disasm', exe, entry, '--function').splitlines()[-1])
+            # lea rcx, [rip + x] (or [x] in 32-bit code): some of them load a string the note shows
+            leas = [line.split()[3] for line in run('pe-inspect.py', 'find', exe, '48 8D 0D' if info.startswith('PE32+') else '8D 0D',
+                                                     code=None).splitlines() if ' va ' in line][:40]
+            notes = [run('pe-inspect.py', 'disasm', exe, va, 1) for va in leas]
+            self.assertTrue(any('"' in n and '; [0x' in n for n in notes), notes[:3])
+
+    def test_window_input(self):
+        steps = self.dir / 'steps.txt'
+        steps.write_text('# menu\n3 drag:310,149,450\n1.5 Alt+K  # open\n\n2 click:460,181\n')
+        out = run('window-input.py', '--exe', 'game.exe', '--file', steps, '0.5 down', '--dry-run')
+        self.assertEqual(out.split(), ['0.50', 'keys', 'down', '1.50', 'keys', 'alt+k', '2.00', 'click', '460,181',
+                                       '3.00', 'drag', '310,149,450'])
+        self.assertIn("unknown key 'altt'", run('window-input.py', '--exe', 'game.exe', '1 altt+k', '--dry-run', code=1))
+        self.assertIn('drag needs 3', run('window-input.py', '--exe', 'game.exe', '1 drag:1,2', '--dry-run', code=1))
+        out = run('window-input.py', '--exe', 'no-such-program.exe', '--wait', 0, '1 a', code=1)
+        self.assertIn('no visible window' if sys.platform == 'win32' else 'needs Windows', out)
 
     def test_darkstar_vol(self):
         names = b'a.txt\0b.dat\0'
@@ -171,6 +189,24 @@ class MoreTools(unittest.TestCase):
         self.assertIn('b.dat 3 type 1', run('darkstar-vol.py', self.dir / 'test.vol'))
         self.assertIn('1 extracted, 1 compressed', run('darkstar-vol.py', self.dir / 'test.vol', '--extract', self.dir / 'out'))
         self.assertEqual((self.dir / 'out' / 'a.txt').read_bytes(), b'hello')
+        # Starsiege's " VOL": the footer starts with an empty name block and index
+        starsiege = (b' VOL' + struct.pack('<I', foot) + body + b'vols' + bytes(4) + b'voli' + bytes(4) + vol[foot:])
+        (self.dir / 'game' / 'sub').mkdir(parents=True)
+        (self.dir / 'game' / 'sub' / 'terrain.ted.vol').write_bytes(starsiege)
+        self.assertIn('b.dat 3 type 1', run('darkstar-vol.py', self.dir / 'game' / 'sub' / 'terrain.ted.vol'))
+        with zipfile.ZipFile(self.dir / 'game' / 'mod.zip', 'w') as z:  # a volume inside a ZIP, and one inside that
+            inner = (b'PVOL' + struct.pack('<I', 8 + len(blocks[0])) + blocks[0] + b'vols' + struct.pack('<I', 6) +
+                     b'a.txt\0' + b'voli' + struct.pack('<I', 17) + struct.pack('<IIIIB', 0, 0, 8, 5, 0))
+            outer_names = b'inner.vol\0'
+            outer_body = b'VBLK' + struct.pack('<I', len(inner)) + inner
+            z.writestr('base.vol', b'PVOL' + struct.pack('<I', 8 + len(outer_body)) + outer_body + b'vols' +
+                       struct.pack('<I', len(outer_names)) + outer_names + b'voli' + struct.pack('<I', 17) +
+                       struct.pack('<IIIIB', 0, 0, 8, len(inner), 0))
+        rows = run('darkstar-vol.py', self.dir / 'game').splitlines()
+        self.assertEqual(rows[0], 'container\tentry\tsize\tcompression')
+        self.assertIn('mod.zip!base.vol!inner.vol\ta.txt\t5\t0', rows)
+        self.assertIn(f'sub{os.sep}terrain.ted.vol\tb.dat\t3\t1', rows)
+        self.assertIn(f'\tsub{os.sep}terrain.ted.vol\t{len(starsiege)}\t', rows)
 
     def test_zip_grep(self):
         archive = self.zip('scripts.vl2', {'scripts/armor.cs': 'datablock PlayerData(Light)\n{\n   jetForce = 236;\n};\n',

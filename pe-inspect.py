@@ -5,7 +5,8 @@
   find     a hex byte pattern ("??" = any byte), with file offsets and virtual addresses
   dump     hex dump at a virtual address, with dwords and an ASCII column
   refs     E8 rel32 calls to a virtual address, and absolute pointers to it
-  disasm   x86/x64 disassembly at a virtual address (needs capstone)
+  disasm   x86/x64 disassembly at a virtual address (needs capstone). A fixed address an instruction reads or
+           pushes is followed by what the file holds there: as u32, f32 and f64, and as text if it is a string
 
 Usage:
   python pe-inspect.py info    FILE [--imports-only | --exports-only]
@@ -13,7 +14,7 @@ Usage:
   python pe-inspect.py find    FILE "C7 ?? A8 01 00 00"
   python pe-inspect.py dump    FILE VA [LENGTH]
   python pe-inspect.py refs    FILE VA
-  python pe-inspect.py disasm  FILE VA [COUNT]
+  python pe-inspect.py disasm  FILE VA [COUNT | --function]
 
 Addresses are hex virtual addresses (image base + RVA). Needs pefile (pip install pefile); disasm also
 needs capstone (pip install capstone). Read-only.
@@ -119,17 +120,44 @@ def cmd_refs(pe, args):
     return 0 if hits else 1
 
 
+def note(pe, va):
+    """What lies at a referenced address in the file: as u32, f32 and f64, and as text if it reads as a string."""
+    rva = va - pe.OPTIONAL_HEADER.ImageBase
+    section = pe.get_section_by_rva(rva) if 0 <= rva < 2 ** 32 else None
+    if section is None or rva - section.VirtualAddress + 8 > section.SizeOfRawData:
+        return ''
+    data = pe.get_data(rva, 64)
+    u32, f32, f64 = struct.unpack_from('<I', data)[0], struct.unpack_from('<f', data)[0], struct.unpack_from('<d', data)[0]
+    text = data.split(b'\0')[0]
+    text = f' "{text.decode()}"' if len(text) >= 4 and all(32 <= c < 127 for c in text) else ''
+    return f'  ; [{va:#x}] u32={u32:#x} f32={f32:g} f64={f64:g}{text}'
+
+
 def cmd_disasm(pe, args):
     try:
         import capstone
+        from capstone import x86
     except ImportError:
         sys.exit('error: capstone is required for disasm (pip install capstone)')
-    code = data_at(pe, args.va, args.count * 15)
+    code = data_at(pe, args.va, 0x4000 if args.function else args.count * 15)
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64 if is64(pe) else capstone.CS_MODE_32)
+    md.detail = True
+    furthest = args.va
     for i, insn in enumerate(md.disasm(code, args.va)):
-        if i >= args.count:
+        if i >= args.count and not args.function:
             break
-        print(f'{insn.address:08x}  {insn.bytes.hex(" "):<30} {insn.mnemonic} {insn.op_str}')
+        notes = ''
+        for op in insn.operands:
+            if op.type == x86.X86_OP_MEM and op.mem.index == 0 and op.mem.base in (0, x86.X86_REG_RIP):
+                target = op.mem.disp + (insn.address + insn.size if op.mem.base else 0)
+                notes += note(pe, target & 0xffffffffffffffff)
+            elif op.type == x86.X86_OP_IMM and not insn.mnemonic.startswith(('j', 'call', 'loop')):
+                notes += note(pe, op.imm & 0xffffffffffffffff)
+        print(f'{insn.address:08x}  {insn.bytes.hex(" "):<30} {insn.mnemonic} {insn.op_str}{notes}')
+        if insn.mnemonic.startswith('j') and insn.operands and insn.operands[0].type == x86.X86_OP_IMM:
+            furthest = max(furthest, insn.operands[0].imm)
+        if args.function and insn.mnemonic.startswith('ret') and insn.address >= furthest:
+            break  # the first ret that no forward jump passes
 
 
 def main():
@@ -158,6 +186,7 @@ def main():
     disasm.add_argument('file')
     disasm.add_argument('va', type=hex_int)
     disasm.add_argument('count', type=int, nargs='?', default=40)
+    disasm.add_argument('--function', action='store_true', help='to the end of the function instead of COUNT instructions')
     args = parser.parse_args()
     return globals()['cmd_' + args.command](load(args.file), args) or 0
 
