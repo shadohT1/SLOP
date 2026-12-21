@@ -160,7 +160,7 @@ class MoreTools(unittest.TestCase):
             self.assertIn(entry[2:], run('pe-inspect.py', 'disasm', exe, entry, 2))
             self.assertIn('ret', run('pe-inspect.py', 'disasm', exe, entry, '--function').splitlines()[-1])
             # lea rcx, [rip + x] (or [x] in 32-bit code): some of them load a string the note shows
-            leas = [line.split()[3] for line in run('pe-inspect.py', 'find', exe, '48 8D 0D' if '64' in info[:6] else '8D 0D',
+            leas = [line.split()[3] for line in run('pe-inspect.py', 'find', exe, '48 8D 0D' if info.startswith('PE32+') else '8D 0D',
                                                      code=None).splitlines() if ' va ' in line][:40]
             notes = [run('pe-inspect.py', 'disasm', exe, va, 1) for va in leas]
             self.assertTrue(any('"' in n and '; [0x' in n for n in notes), notes[:3])
